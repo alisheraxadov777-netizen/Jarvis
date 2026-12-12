@@ -1,19 +1,24 @@
-"""Sinov uchun soxta ma'lumot. Keyin Meta Ads / CRM manbasi bilan almashtiriladi."""
+"""Sinov uchun soxta ma'lumot (CRM bilan bir xil ko'rinishda)."""
 import random
 from datetime import date
 
 
-def get_daily_stats(day: date) -> list[dict]:
-    random.seed(day.toordinal())
-    campaigns = []
-    for name in ["Mijoz A — Lid forma", "Mijoz B — Instagram", "Mijoz C — Retarget"]:
-        spend = round(random.uniform(10, 60), 2)
-        leads = random.randint(2, 25)
-        clicks = random.randint(80, 600)
-        impressions = clicks * random.randint(40, 90)
-        campaigns.append({
-            "name": name, "spend": spend, "leads": leads,
-            "clicks": clicks, "impressions": impressions,
-            "sales": random.randint(0, max(1, leads // 4)),
+async def get_stats(day: date) -> dict:
+    rnd = random.Random(day.toordinal())
+    projects = []
+    for i, name in enumerate(["Demo loyiha A", "Demo loyiha B"], 1):
+        meta, insta = rnd.randint(5, 30), rnd.randint(0, 10)
+        total = meta + insta
+        contacted = rnd.randint(total // 2, total)
+        projects.append({
+            "id": i, "name": name,
+            "leads": {"total": total, "bySource": {"meta": meta, "instagram": insta},
+                      "byCampaign": {}, "byStage": {}, "contacted": contacted,
+                      "avgFirstContactMin": rnd.randint(2, 40)},
+            "won": rnd.randint(0, 4), "lost": rnd.randint(0, 6),
+            "calls": {"total": rnd.randint(10, 60), "byResult": {}, "byUser": {"Operator 1": rnd.randint(5, 30)}},
+            "spend": {"amount": rnd.randint(2, 12) * 100000, "usd": 0, "bySource": {}},
+            "pipeline": {}, "untouched30m": rnd.randint(0, 3), "overdueReminders": rnd.randint(0, 2),
+            "metaErrors": [],
         })
-    return campaigns
+    return {"date": day.isoformat(), "projects": projects}

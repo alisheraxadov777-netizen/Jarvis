@@ -1,45 +1,66 @@
-from datetime import date
+"""CRM statistikasidan Telegram uchun hisobot matni."""
+from html import escape
+
+SOURCE_NAMES = {"meta": "Facebook", "instagram": "Instagram", "telegram": "Telegram",
+                "site": "Sayt", "call": "Qo'ng'iroq", "manual": "Qo'lda", "other": "Boshqa"}
+CALL_NAMES = {"talked": "gaplashildi", "noanswer": "javob yo'q", "busy": "band",
+              "later": "keyinroq", "wrong": "noto'g'ri raqam"}
 
 
-def _cpl(spend, leads):
-    return spend / leads if leads else None
+def som(n: float) -> str:
+    return f"{round(n):,}".replace(",", " ") + " so'm"
 
 
-def build_report(day: date, campaigns: list[dict]) -> str:
-    total_spend = sum(c["spend"] for c in campaigns)
-    total_leads = sum(c["leads"] for c in campaigns)
-    total_sales = sum(c.get("sales", 0) for c in campaigns)
-    clicks = sum(c["clicks"] for c in campaigns)
-    impr = sum(c["impressions"] for c in campaigns)
-    cpl = _cpl(total_spend, total_leads)
-    ctr = clicks / impr * 100 if impr else 0
-
-    lines = [
-        f"📊 <b>Kunlik hisobot — {day:%d.%m.%Y}</b>",
-        "",
-        f"💸 Sarf: <b>${total_spend:.2f}</b>",
-        f"🧲 Lidlar: <b>{total_leads}</b>",
-        f"💰 Lid narxi (CPL): <b>{'$%.2f' % cpl if cpl else '—'}</b>",
-        f"👆 CTR: <b>{ctr:.2f}%</b>",
-        f"🤝 Sotuvlar: <b>{total_sales}</b>",
-        "",
-        "<b>Kampaniyalar bo'yicha:</b>",
-    ]
-    for c in sorted(campaigns, key=lambda c: c["spend"], reverse=True):
-        c_cpl = _cpl(c["spend"], c["leads"])
-        lines.append(
-            f"• {c['name']}: ${c['spend']:.2f} | {c['leads']} lid | "
-            f"CPL {'$%.2f' % c_cpl if c_cpl else '—'}"
-        )
-    return "\n".join(lines)
+def _project_block(p: dict) -> list[str]:
+    L, sp = p["leads"], p["spend"]
+    lines = [f"🏢 <b>{escape(p['name'])}</b>"]
+    src = ", ".join(f"{SOURCE_NAMES.get(k, k)} {v}" for k, v in sorted(L["bySource"].items(), key=lambda x: -x[1]) if v)
+    lines.append(f"🧲 Yangi lidlar: <b>{L['total']}</b>" + (f" ({src})" if src else ""))
+    if sp["amount"]:
+        usd = f" (${sp['usd']:.0f})" if sp.get("usd") else ""
+        lines.append(f"💸 Reklama xarajati: <b>{som(sp['amount'])}</b>{usd}")
+        if L["total"]:
+            lines.append(f"💰 Lid narxi: <b>{som(sp['amount'] / L['total'])}</b>")
+    if L["total"]:
+        avg = f", o'rtacha {L['avgFirstContactMin']} daqiqada" if L.get("avgFirstContactMin") is not None else ""
+        lines.append(f"☎️ Bog'lanildi: {L['contacted']}/{L['total']}{avg}")
+    c = p["calls"]
+    if c["total"]:
+        ops = ", ".join(f"{escape(k)} {v}" for k, v in sorted(c["byUser"].items(), key=lambda x: -x[1]))
+        lines.append(f"📞 Qo'ng'iroqlar: <b>{c['total']}</b>" + (f" ({ops})" if ops else ""))
+    lines.append(f"✅ Sotuvlar: <b>{p['won']}</b>   ❌ Otkaz: {p['lost']}")
+    if L["byCampaign"]:
+        top = sorted(L["byCampaign"].items(), key=lambda x: -x[1])[:5]
+        lines.append("📣 Kampaniyalar: " + ", ".join(f"{escape(k)} — {v}" for k, v in top))
+    return lines
 
 
-def find_alerts(campaigns: list[dict], cpl_limit: float) -> list[str]:
+def project_alerts(p: dict) -> list[str]:
+    out = []
+    name = escape(p["name"])
+    if p.get("untouched30m"):
+        out.append(f"⏰ {name}: {p['untouched30m']} ta lid bilan 30 daqiqadan beri hech kim bog'lanmagan")
+    if p.get("overdueReminders"):
+        out.append(f"🔔 {name}: {p['overdueReminders']} ta qayta aloqa vaqti o'tib ketgan")
+    for e in p.get("metaErrors", []):
+        out.append(f"🚨 {name}: Facebook sahifa «{escape(e.get('name') or '')}» xatosi: {escape(e.get('last_error') or '')}")
+    if p["spend"]["amount"] and p["leads"]["total"] == 0:
+        out.append(f"⚠️ {name}: reklamaga pul sarflangan, lekin lid yo'q")
+    return out
+
+
+def build_report(stats: dict, title: str = "Kunlik hisobot") -> str:
+    y, m, d = stats["date"].split("-")
+    lines = [f"📊 <b>{title} — {d}.{m}.{y}</b>"]
     alerts = []
-    for c in campaigns:
-        c_cpl = _cpl(c["spend"], c["leads"])
-        if c["spend"] > 0 and c["leads"] == 0:
-            alerts.append(f"⚠️ {c['name']}: ${c['spend']:.2f} sarflandi, lekin lid yo'q!")
-        elif c_cpl and c_cpl > cpl_limit:
-            alerts.append(f"⚠️ {c['name']}: lid narxi ${c_cpl:.2f} (chegara ${cpl_limit:.2f})")
-    return alerts
+    for p in stats["projects"]:
+        lines += [""] + _project_block(p)
+        alerts += project_alerts(p)
+    if len(stats["projects"]) > 1:
+        tl = sum(p["leads"]["total"] for p in stats["projects"])
+        ts = sum(p["spend"]["amount"] for p in stats["projects"])
+        tw = sum(p["won"] for p in stats["projects"])
+        lines += ["", f"📈 <b>Jami:</b> {tl} lid, {som(ts)} xarajat, {tw} sotuv"]
+    if alerts:
+        lines += ["", "<b>Diqqat:</b>"] + alerts
+    return "\n".join(lines)
