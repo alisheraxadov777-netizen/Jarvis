@@ -12,7 +12,9 @@ from telegram import Update  # noqa: E402
 from telegram.constants import ParseMode  # noqa: E402
 from telegram.ext import Application, CommandHandler, ContextTypes  # noqa: E402
 
-from report import build_report, project_alerts  # noqa: E402
+from html import escape  # noqa: E402
+
+from report import build_report  # noqa: E402
 
 if os.getenv("CRM_URL"):
     from sources import crm as source
@@ -69,20 +71,31 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE):
 
 
 async def watch_job(context: ContextTypes.DEFAULT_TYPE):
-    """Har bir necha daqiqada CRM'ni tekshiradi; yangi muammo paydo bo'lsa darhol xabar beradi."""
+    """Har bir necha daqiqada CRM'ni tekshiradi; faqat YANGI muammo paydo bo'lsa xabar beradi."""
     try:
         stats = await source.get_stats(datetime.now(TZ).date())
     except Exception as e:  # noqa: BLE001
         log.warning("Tekshiruv xatosi: %s", e)
         return
-    current = set()
+    prev = context.bot_data.get("watch")
+    cur, msgs = {}, []
     for p in stats["projects"]:
-        current.update(project_alerts(p))
-    seen = context.bot_data.setdefault("seen_alerts", set())
-    new = sorted(current - seen)
-    context.bot_data["seen_alerts"] = current
-    if new:
-        await context.bot.send_message(OWNER, "<b>Jarvis ogohlantiradi:</b>\n" + "\n".join(new), parse_mode=ParseMode.HTML)
+        name, pid = escape(p["name"]), p["id"]
+        u, o = p.get("untouched30m", 0), p.get("overdueReminders", 0)
+        errs = {f"{e.get('name')}: {e.get('last_error')}" for e in p.get("metaErrors", [])}
+        cur[pid] = {"u": u, "o": o, "e": errs}
+        if prev is None:
+            continue  # birinchi tekshiruvda faqat holatni eslab qoladi
+        old = prev.get(pid, {"u": 0, "o": 0, "e": set()})
+        if u > old["u"]:
+            msgs.append(f"⏰ {name}: yana {u - old['u']} ta lid 30 daqiqadan beri javobsiz (jami {u})")
+        if o > old["o"]:
+            msgs.append(f"🔔 {name}: yana {o - old['o']} ta qayta aloqa vaqti o'tib ketdi (jami {o})")
+        for e in sorted(errs - old["e"]):
+            msgs.append(f"🚨 {name}: Facebook ulanishida xato — {escape(e)}")
+    context.bot_data["watch"] = cur
+    if msgs:
+        await context.bot.send_message(OWNER, "<b>Jarvis ogohlantiradi:</b>\n" + "\n".join(msgs), parse_mode=ParseMode.HTML)
 
 
 def main():

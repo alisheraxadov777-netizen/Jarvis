@@ -28,7 +28,8 @@ def _project_block(p: dict) -> list[str]:
     if c["total"]:
         ops = ", ".join(f"{escape(k)} {v}" for k, v in sorted(c["byUser"].items(), key=lambda x: -x[1]))
         lines.append(f"📞 Qo'ng'iroqlar: <b>{c['total']}</b>" + (f" ({ops})" if ops else ""))
-    lines.append(f"✅ Sotuvlar: <b>{p['won']}</b>   ❌ Otkaz: {p['lost']}")
+    deal = f" ({som(p['dealSum'])})" if p.get("dealSum") else ""
+    lines.append(f"✅ Sotuvlar: <b>{p['won']}</b>{deal}   ❌ Otkaz: {p['lost']}")
     if L["byCampaign"]:
         top = sorted(L["byCampaign"].items(), key=lambda x: -x[1])[:5]
         lines.append("📣 Kampaniyalar: " + ", ".join(f"{escape(k)} — {v}" for k, v in top))
